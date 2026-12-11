@@ -8,3 +8,4 @@ ignore = ["E501"]  # prompts y plantillas HTML usan líneas largas a propósito
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
