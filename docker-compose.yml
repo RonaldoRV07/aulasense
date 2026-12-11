@@ -1,0 +1,58 @@
+# AulaSense IA: levanta todo el sistema con un solo comando
+#   docker compose up -d --build
+# Dashboard: http://localhost:8501
+services:
+  broker:
+    image: eclipse-mosquitto:2
+    container_name: aulasense-broker
+    ports: ["1883:1883"]
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    restart: unless-stopped
+
+  simulador:
+    build: .
+    image: aulasense:latest
+    container_name: aulasense-simulador
+    command: python -m aulasense.simulator
+    env_file: .env
+    environment: [MQTT_HOST=broker]
+    depends_on: [broker]
+    restart: unless-stopped
+
+  colector:
+    image: aulasense:latest
+    container_name: aulasense-colector
+    command: python -m aulasense.collector
+    env_file: .env
+    environment: [MQTT_HOST=broker]
+    volumes: [datos:/data]
+    depends_on: [broker]
+    restart: unless-stopped
+
+  dashboard:
+    image: aulasense:latest
+    container_name: aulasense-dashboard
+    env_file: .env
+    environment: [MQTT_HOST=broker]
+    ports: ["8501:8501"]
+    volumes: [datos:/data]
+    depends_on: [colector]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  bot:
+    image: aulasense:latest
+    container_name: aulasense-bot
+    command: python -m aulasense.reporter
+    env_file: .env
+    volumes: [datos:/data]
+    depends_on: [colector]
+    restart: unless-stopped
+
+volumes:
+  datos:

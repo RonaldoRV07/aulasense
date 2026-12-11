@@ -1,0 +1,70 @@
+name: CI/CD AulaSense IA
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/aulasense
+
+jobs:
+  # 1) Integración continua: estilo de código + pruebas automáticas
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Lint (ruff)
+        run: ruff check .
+      - name: Pruebas unitarias e integración (pytest)
+        run: pytest -v
+
+  # 2) Construir la imagen y probar el sistema completo en contenedores
+  contenedores:
+    needs: pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Crear .env de CI (IA en modo mock)
+        run: cp .env.example .env && sed -i 's/^AI_PROVIDER=.*/AI_PROVIDER=mock/' .env
+      - name: Levantar el stack con Docker Compose
+        run: docker compose up -d --build
+      - name: Prueba de humo (dashboard responde y llegan datos IoT)
+        run: |
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:8501/_stcore/health && break; sleep 3; done
+          sleep 20
+          docker compose exec -T colector python -c "from aulasense import db; n=len(db.lecturas_df()); print('lecturas:', n); assert n > 0"
+          docker compose exec -T bot python -m aulasense.reporter --once
+      - name: Logs si algo falla
+        if: failure()
+        run: docker compose logs
+      - run: docker compose down -v
+
+  # 3) Entrega continua: publicar la imagen en GitHub Container Registry (solo main)
+  publicar:
+    needs: contenedores
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
